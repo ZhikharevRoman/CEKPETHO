@@ -97,7 +97,9 @@ let st=null,lastUrl='',lastResolved='';
 function updOff(){off.classList.toggle('show',!navigator.onLine)}
 window.addEventListener('online',updOff);window.addEventListener('offline',updOff);updOff();
 go.onclick=run;u.onkeydown=e=>{if(e.key==='Enter')run()};
-function fT(url,ms=12000){const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);return fetch(url,{signal:c.signal}).finally(()=>clearTimeout(t))}
+function fT(url,ms=10000){const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);return fetch(url,{signal:c.signal}).finally(()=>clearTimeout(t))}
+function extractParamUrl(u){try{const p=new URL(u);for(const k of['url','to','redirect','target','link','goto','dest','u']){const v=p.searchParams.get(k);if(v&&/^https?:\/\//i.test(v))return v}}catch{}return''}
+function sameSite(a,b){try{const ha=new URL(a).hostname.replace(/^www\./i,'').toLowerCase(),hb=new URL(b).hostname.replace(/^www\./i,'').toLowerCase();return ha===hb}catch{return false}}
 async function run(){
 let v=u.value.trim();if(!v)return;if(!/^https?:\/\//i.test(v))v='https://'+v;
 let p;try{p=new URL(v)}catch{alert('Некорректный URL');return}
@@ -108,25 +110,30 @@ try{const r=await follow(v);showReport(p,r)}
 catch(e){lt.textContent='Пытаемся узнать конечный адрес...';let info=null;try{info=await resolveInfo(v)}catch{}err('Не удалось прочитать код сайта',e.message,info,p)}
 finally{go.disabled=false;go.textContent='Проверить';ld.style.display='none'}
 }async function resolveInfo(url){
+const pu=extractParamUrl(url);
 const enc=encodeURIComponent(url);
-const tryU=async(u,fn)=>{const r=await fT(u,8000);if(!r.ok)throw 0;const d=await r.json();const fu=fn(d);if(!fu||fu===url)throw 0;return{finalUrl:fu,title:d?.data?.title||d?.title||''}};
-try{return await Promise.any([
+const tryU=async(u,fn)=>{const r=await fT(u,7000);if(!r.ok)throw 0;const d=await r.json();const fu=fn(d);if(!fu||fu===url)throw 0;return{finalUrl:fu,title:d?.data?.title||d?.title||''}};
+const tasks=[
 tryU('https://api.microlink.io/?url='+enc,d=>d?.data?.url),
 tryU('https://unshorten.me/json/'+enc,d=>d?.resolved_url&&!/unshorten\.me/i.test(d.resolved_url)?d.resolved_url:''),
 tryU('https://api.allorigins.win/get?url='+enc,d=>d?.status?.url)
-])}catch{return null}
+];
+if(pu)tasks.unshift(Promise.resolve({finalUrl:pu,title:''}));
+try{return await Promise.any(tasks)}catch{return pu?{finalUrl:pu,title:''}:null}
 }
 async function proxy(url){
 if(!navigator.onLine)throw Error('Нет подключения к интернету');
-const enc=encodeURIComponent(url),ms=12000;
-try{const r=await fT(url,5000);if(r.ok){const h=await r.text();if(h&&h.length>20)return{html:h,finalUrl:url,status:r.status}}}catch{}
+const enc=encodeURIComponent(url),ms=11000;
+try{const r=await fT(url,4500);if(r.ok){const h=await r.text();if(h&&h.length>20)return{html:h,finalUrl:r.url||url,status:r.status}}}catch{}
 const attempts=[
-async()=>{const r=await fT('https://api.allorigins.win/get?url='+enc,ms);if(!r.ok)throw 0;const d=await r.json();if(!d?.contents)throw 0;return{html:d.contents,finalUrl:d.status?.url||url,status:d.status?.http_code||200}},
 async()=>{const r=await fT('https://api.codetabs.com/v1/proxy?quest='+enc,ms);if(!r.ok)throw 0;const h=await r.text();if(!h||h.length<20)throw 0;return{html:h,finalUrl:url,status:r.status}},
+async()=>{const r=await fT('https://api.allorigins.win/get?url='+enc,ms);if(!r.ok)throw 0;const d=await r.json();if(!d?.contents)throw 0;return{html:d.contents,finalUrl:d.status?.url||url,status:d.status?.http_code||200}},
 async()=>{const r=await fT('https://api.allorigins.win/raw?url='+enc,ms);if(!r.ok)throw 0;const h=await r.text();if(!h||h.length<20)throw 0;return{html:h,finalUrl:url,status:r.status}},
+async()=>{const r=await fT('https://api.cors.lol/?url='+enc,ms);if(!r.ok)throw 0;const h=await r.text();if(!h||h.length<20)throw 0;return{html:h,finalUrl:url,status:r.status}},
+async()=>{const r=await fT('https://cors.eu.org/'+url,ms);if(!r.ok)throw 0;const h=await r.text();if(!h||h.length<20)throw 0;return{html:h,finalUrl:url,status:r.status}},
 async()=>{const r=await fT('https://corsproxy.io/?url='+enc,ms);if(!r.ok)throw 0;const h=await r.text();if(!h||h.length<20)throw 0;return{html:h,finalUrl:url,status:r.status}}
 ];
-try{return await Promise.any(attempts.map(fn=>fn()))}catch{throw Error('Сайт не отдал код для проверки (защита от автоматических запросов или блокировка).')}
+try{return await Promise.any(attempts.map(fn=>fn()))}catch{throw Error('Сайт не отдал код для проверки (защита от автоматических запросов, Cloudflare или блокировка прокси).')}
 }
 function resU(h,b){try{return new URL(h,b).href}catch{return null}}
 function detR(h,b){
@@ -190,19 +197,21 @@ return{auto,click,ext:[...ext],bait,title:d.title||'(без названия)'};
 }
 function showReport(orig,r){
 const{chain,finalUrl,html}=r,red=chain.length>1||finalUrl.replace(/\/$/,'')!==orig.href.replace(/\/$/,'');
+const cross=!sameSite(orig.href,finalUrl);
 burl.textContent=finalUrl;blab.textContent=red?'Конечная ссылка (переходов: '+(chain.length-1)+')':'Адрес страницы';ban.classList.add('show');if(red)ban.classList.add('red');burl.dataset.url=finalUrl;
 const a=analyze(html,finalUrl);st={orig,finalUrl,html,a,chain};
-renderSummary(a,red,finalUrl,chain,html);
+renderSummary(a,red,cross,finalUrl,chain,html,orig);
 }
-function renderSummary(a,red,finalUrl,chain,html){
+function renderSummary(a,red,cross,finalUrl,chain,html,orig){
 const danger=a.auto.filter(x=>['ФАЙЛ','CLIP','МАЙНЕР'].includes(x.tag)||x.tag==='JS'&&/файл|скачиван|eval|base64|имитирует/i.test(x.t));
 const pwd=a.click.filter(x=>x.tag.includes('ПАРОЛЬ'));
 let level='ok',title='✅ Угроз не обнаружено',sub='Страница выглядит обычно. Автоматических скачиваний файлов, скрытых переходов и опасных скриптов не найдено.';
 if(danger.length||pwd.length){level='danger';title='🛑 Есть подозрительные действия';sub='Найдены элементы, которые могут пытаться скачать файл или обмануть вас.'}
-else if(a.auto.length||red||a.click.length||a.bait.length){level='warn';title='⚠️ Есть особенности';sub='Явных вирусов нет, но обратите внимание на предупреждения ниже.'}
+else if(a.auto.length||cross||a.click.length||a.bait.length){level='warn';title='⚠️ Есть особенности';sub='Явных вирусов нет, но обратите внимание на предупреждения ниже.'}
+else if(red&&!cross){sub='Страница выглядит обычно. Был безопасный переход внутри того же сайта (например, уточнение регистра или адреса).'}
 let rows='';
 rows+=`<div class="row"><div class="k">Страница</div><div class="v">${esc(a.title)}</div></div>`;
-rows+=`<div class="row"><div class="k">Переходов</div><div class="v ${red?'warn':'good'}">${Math.max(0,chain.length-1)}</div></div>`;
+rows+=`<div class="row"><div class="k">Переходов</div><div class="v ${cross?'warn':'good'}">${Math.max(0,chain.length-1)}${red&&!cross?' (внутри сайта)':''}</div></div>`;
 rows+=`<div class="row"><div class="k">Конечный адрес</div><div class="v">${esc(finalUrl)}</div></div>`;
 rows+=`<div class="row"><div class="k">Размер кода</div><div class="v">${(html.length/1024).toFixed(1)} КБ</div></div>`;
 let chainHtml='';
@@ -228,16 +237,19 @@ $('btnHtml').onclick=()=>{const box=$('htmlBox');if(box.innerHTML){box.innerHTML
 }
 function err(t,s,info,p){
 const dom=p?p.hostname:'';
+const pu=extractParamUrl(lastUrl);
+if(!info&&pu)info={finalUrl:pu,title:'(конечный адрес из параметров ссылки)'};
 let domainNote='';
 if(/(vk\.com|vk\.ru)$/i.test(dom))domainNote='<div class="msg">Это ссылка на ВКонтакте. ВК запрещает автоматическую проверку своих страниц из других приложений и не показывает их внутри чужих окон.</div>';
 if(SHORT.test(lastUrl))domainNote+='<div class="msg warn">Это сокращённая ссылка (например, Яндекс Кликер). Такие сервисы часто блокируют автоматические проверки.</div>';
 let fin='';
 if(info&&info.finalUrl){lastResolved=info.finalUrl;fin=`<div class="card"><h3>Куда ведёт ссылка</h3><div class="row"><div class="k">Конечный адрес</div><div class="v warn">${esc(info.finalUrl)}</div></div>${info.title?`<div class="row"><div class="k">Название</div><div class="v">${esc(info.title)}</div></div>`:''}<div class="actions"><button class="btn blue" id="copyFin">📋 Копировать адрес</button></div></div>`;}
 const target=lastResolved||lastUrl;
-main.innerHTML=`<div class="hero warn"><div class="hi">🔒</div><div class="ht">Код сайта закрыт от проверки</div><div class="hs">${esc(s)}</div></div>${domainNote}${fin}<div class="card"><h3>Что можно сказать по ссылке</h3><div class="row"><div class="k">Домен</div><div class="v">${esc(dom||'(не определён)')}</div></div><div class="row"><div class="k">Адрес</div><div class="v">${esc(lastUrl)}</div></div></div><div class="actions"><button class="btn blue" id="rb">Повторить</button><a class="btn orange" href="${esc(target)}" target="_blank" rel="noopener noreferrer">Открыть в браузере ↗</a></div>`;
+main.innerHTML=`<div class="hero warn"><div class="hi">🔒</div><div class="ht">Код сайта закрыт от проверки</div><div class="hs">${esc(s)}</div></div>${domainNote}${fin}<div class="card"><h3>Что можно сказать по ссылке</h3><div class="row"><div class="k">Домен</div><div class="v">${esc(dom||'(не определён)')}</div></div><div class="row"><div class="k">Адрес</div><div class="v">${esc(lastUrl)}</div></div></div><div class="actions"><button class="btn blue" id="rb">Повторить</button><button class="btn blue" id="prevErr">👁 Показать страницу (безопасно)</button><a class="btn orange" href="${esc(target)}" target="_blank" rel="noopener noreferrer">Открыть в браузере ↗</a></div><div id="prevBox"></div>`;
 ph.style.display='none';
 $('rb').onclick=run;
-if($('copyFin'))$('copyFin').onclick=e=>{e.preventDefault();const tmp=document.createElement('button');document.body.appendChild(tmp);cop(lastResolved,tmp,'📋 Копировать');setTimeout(()=>tmp.remove(),1600)};
+$('prevErr').onclick=()=>{const box=$('prevBox');if(box.innerHTML){box.innerHTML='';return}const fr=document.createElement('iframe');fr.setAttribute('sandbox','');fr.setAttribute('referrerpolicy','no-referrer');fr.src=target;box.appendChild(fr)};
+if($('copyFin'))$('copyFin').onclick=()=>{const tmp=document.createElement('button');tmp.className='cp';tmp.style.display='none';document.body.appendChild(tmp);cop(lastResolved,tmp,'📋');setTimeout(()=>tmp.remove(),1600)};
 }
 async function cop(t,btn,lab){try{await navigator.clipboard.writeText(t);btn.textContent='✓';btn.classList.add('ok')}catch{const ta=document.createElement('textarea');ta.value=t;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();try{document.execCommand('copy');btn.textContent='✓';btn.classList.add('ok')}catch{btn.textContent='❌'}ta.remove()}setTimeout(()=>{btn.textContent=lab||'📋';btn.classList.remove('ok')},1400)}
 cp.onclick=()=>{if(burl.dataset.url)cop(burl.dataset.url,cp,'📋')};
