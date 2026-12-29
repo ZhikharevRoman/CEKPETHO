@@ -1,1 +1,75 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <title>Круглая фавиконка</title>
+</head>
+<body style="font-family: sans-serif; padding: 24px; max-width: 600px;">
+  <h3>Круглая фавиконка из флага</h3>
+  <p>1. Выбери файл Flag.png<br>2. Посмотри, как обрезалось<br>3. Нажми «Скачать»</p>
 
+  <input type="file" id="file" accept="image/*">
+  <br><br>
+  <canvas id="canvas" width="512" height="512"
+          style="border:1px solid #ccc; background:#eee;"></canvas>
+  <br><br>
+  <button id="download" style="padding:8px 16px; font-size:16px;">Скачать favicon.png</button>
+
+  <script>
+    const input = document.getElementById('file');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const btn = document.getElementById('download');
+    let img = null;
+
+    input.addEventListener('change', e => {
+      const f = e.target.files[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = ev => {
+        img = new Image();
+        img.onload = draw;
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(f);
+    });
+
+    function draw() {
+      const S = 512;
+      canvas.width = S;
+      canvas.height = S;
+      ctx.clearRect(0, 0, S, S);
+
+      // круглый clip
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(S / 2, S / 2, S / 2, 0, Math.PI * 2);
+      ctx.closePath();
+      ctx.clip();
+
+      // флаг по центру, "cover" — заполняет весь круг,
+      // лишнее по бокам обрезается
+      const scale = Math.max(S / img.width, S / img.height);
+      const w = img.width * scale;
+      const h = img.height * scale;
+      ctx.drawImage(img, S / 2 - w / 2, S / 2 - h / 2, w, h);
+
+      ctx.restore();
+    }
+
+    btn.addEventListener('click', () => {
+      if (!img) { alert('Сначала выбери файл'); return; }
+      canvas.toBlob(blob => {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'favicon.png';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      }, 'image/png');
+    });
+  </script>
+</body>
+</html>
